@@ -1754,15 +1754,17 @@ class DescriptionBuilder:
         screenshots: bool = True,
         tonemapped_header: bool = True,
         tv_info: bool = True,
-        ua_signature: bool = True,  # ci: ua_signature v5.2
+        ua_signature: bool = True,  # ci: ua_signature v5.3
         user_description: bool = True,
         music: bool = True,
         xxx: bool = True,
         dynamic_hdr_plot: bool = True,
         approved_image_hosts: Sequence[str] | None = None,
         image_host_mapping: Mapping[str, str] | None = None,
-        signature: str = "",  # ci: ua_signature v5.2
+        signature: str = "",  # ci: ua_signature v5.3
         desc_header: str = "",
+        *,
+        main_screenshots: bool = True,
     ) -> str:
         apply_saved_draft(meta)
         image_list = get_tracker_image_collection(meta, self.tracker, "screenshots")
@@ -2014,7 +2016,9 @@ class DescriptionBuilder:
         dynamic_hdr_plot_section = await self.get_dynamic_hdr_plot_section(meta) if dynamic_hdr_plot else ""
 
         discs_and_screenshots = (
-            await self._handle_discs_and_screenshots(meta, approved_hosts, images, multi_screens, disc_bdinfo=disc_bdinfo, image_host_mapping=image_host_mapping)
+            await self._handle_discs_and_screenshots(
+                meta, approved_hosts, images, multi_screens, disc_bdinfo=disc_bdinfo, image_host_mapping=image_host_mapping, main_screenshots=main_screenshots
+            )
             if screenshots
             else ""
         )
@@ -2055,6 +2059,8 @@ class DescriptionBuilder:
             desc_parts.append(custom_signature_section)
 
         description_str: str = "\n".join(part for part in desc_parts if part.strip())
+        if self.tracker == "PEERGARDEN" and not description_str:
+            ua_signature = False
 
         # UA Signature Personalizada
         if ua_signature:
@@ -2075,7 +2081,7 @@ class DescriptionBuilder:
                 await description_file.write(self.tracker_specific_formats(self.tracker, "\n".join(part for part in (description_str, ua_signature_section) if part.strip())))  # fmt: off
 
         # fmt: off
-        return self.tracker_specific_formats(self.tracker, "\n".join(part for part in (description_str, ((signature or (f"[right][url=https://github.com/wastaken7/Upload-Assistant][size=4]{meta.ua_signature}[/size][/url][/right]" if meta.ua_signature else "")) if ua_signature else "")) if part.strip()))  # ci: ua_signature v5.2
+        return self.tracker_specific_formats(self.tracker, "\n".join(part for part in (description_str, ((signature or (f"[right][url=https://github.com/wastaken7/Upload-Assistant][size=4]{meta.ua_signature}[/size][/url][/right]" if meta.ua_signature else "")) if ua_signature else "")) if part.strip()))  # ci: ua_signature v5.3
         # fmt: on
 
     @staticmethod
@@ -2193,17 +2199,23 @@ class DescriptionBuilder:
         include_header: bool = True,
         disc_bdinfo: bool = True,
         image_host_mapping: Mapping[str, str] | None = None,
+        *,
+        main_screenshots: bool = True,
     ) -> str:
         # Trackers upload concurrently, but each pack file's images are created
         # once: later trackers wait here and reuse them when their hosts are approved.
         async with release_image_lock(meta):
             if not approved_image_hosts or image_host_mapping is None:
-                return await self._render_discs_and_screenshots(meta, approved_image_hosts, images, multi_screens, include_header, disc_bdinfo, image_host_mapping)
+                return await self._render_discs_and_screenshots(
+                    meta, approved_image_hosts, images, multi_screens, include_header, disc_bdinfo, image_host_mapping, main_screenshots=main_screenshots
+                )
             # A tracker with host rules may replace the shared per-file images (saved links or new
             # uploads on its own host): put back what other trackers had, whatever happens.
             shared_images = {key: list(value) if isinstance(value, list) else value for key, value in vars(meta).items() if key.startswith("new_images_")}
             try:
-                return await self._render_discs_and_screenshots(meta, approved_image_hosts, images, multi_screens, include_header, disc_bdinfo, image_host_mapping)
+                return await self._render_discs_and_screenshots(
+                    meta, approved_image_hosts, images, multi_screens, include_header, disc_bdinfo, image_host_mapping, main_screenshots=main_screenshots
+                )
             finally:
                 for key in [key for key in vars(meta) if key.startswith("new_images_")]:
                     if key not in shared_images:
@@ -2220,11 +2232,17 @@ class DescriptionBuilder:
         include_header: bool = True,
         disc_bdinfo: bool = True,
         image_host_mapping: Mapping[str, str] | None = None,
+        *,
+        main_screenshots: bool = True,
     ) -> str:
-        if not images:
+        if main_screenshots and not images:
             return ""
+        if not main_screenshots:
+            images = []  # The tracker gallery carries the primary captures.
+            if meta.category == "GAME" or (not meta.discs and len(meta.filelist) < 2 and not (meta.comparison and meta.comparison_groups)):
+                return ""
         try:
-            screenheader = await self.screenshot_header(meta) if include_header else ""
+            screenheader = (await self.screenshot_header(meta) if include_header else "") if main_screenshots else None
         except Exception:
             screenheader = None
 
@@ -2271,16 +2289,17 @@ class DescriptionBuilder:
                 desc_parts.append("[center]")
                 desc_parts.append(f"[spoiler={Path(each['vob']).name}][code]{each['vob_mi']}[/code][/spoiler]\n\n")
                 desc_parts.append("[/center]")
-            if screenheader is not None:
-                desc_parts.append(screenheader + "\n")
-            desc_parts.append("[center]")
-            for img_index in range(len(images[: meta.screens])):
-                web_url = images[img_index]["web_url"]
-                raw_url = images[img_index]["raw_url"]
-                img_url = images[img_index].get("img_url", raw_url)
-                desc_parts.append(self.format_screenshot(web_url, raw_url, img_url, meta=meta))
-                self._append_screenshot_row_separator(desc_parts, img_index, screens_per_row)
-            desc_parts.append("[/center]")
+            if images:
+                if screenheader is not None:
+                    desc_parts.append(screenheader + "\n")
+                desc_parts.append("[center]")
+                for img_index, image in enumerate(images[: meta.screens]):
+                    web_url = image["web_url"]
+                    raw_url = image["raw_url"]
+                    img_url = image.get("img_url", raw_url)
+                    desc_parts.append(self.format_screenshot(web_url, raw_url, img_url, meta=meta))
+                    self._append_screenshot_row_separator(desc_parts, img_index, screens_per_row)
+                desc_parts.append("[/center]")
             if each["type"] == "BDMV":
                 bdinfo_keys = [key for key in each if key.startswith("bdinfo")]
                 if len(bdinfo_keys) > 1:
@@ -2530,16 +2549,17 @@ class DescriptionBuilder:
 
                 desc_parts.append("[/comparison][/center]\n\n")
 
-            if screenheader is not None:
-                desc_parts.append(screenheader + "\n")
-            desc_parts.append("[center]")
-            for img_index in range(len(images[: meta.screens])):
-                web_url = images[img_index]["web_url"]
-                raw_url = images[img_index]["raw_url"]
-                img_url = images[img_index].get("img_url", raw_url)
-                desc_parts.append(self.format_screenshot(web_url, raw_url, img_url, meta=meta))
-                self._append_screenshot_row_separator(desc_parts, img_index, screens_per_row)
-            desc_parts.append("[/center]")
+            if images:
+                if screenheader is not None:
+                    desc_parts.append(screenheader + "\n")
+                desc_parts.append("[center]")
+                for img_index, image in enumerate(images[: meta.screens]):
+                    web_url = image["web_url"]
+                    raw_url = image["raw_url"]
+                    img_url = image.get("img_url", raw_url)
+                    desc_parts.append(self.format_screenshot(web_url, raw_url, img_url, meta=meta))
+                    self._append_screenshot_row_separator(desc_parts, img_index, screens_per_row)
+                desc_parts.append("[/center]")
 
         # Handle multiple files case
         # Initialize character counter
