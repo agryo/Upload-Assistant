@@ -629,8 +629,7 @@ class BrasilTracker:
             menu_screenshots=False,
             nfo=False,
             screenshots=False,
-            ua_signature=True,
-            signature=f"",
+            signature=f"[align=right][url=https://github.com/wastaken7/Upload-Assistant][size=1]{meta.ua_signature}[/size][/url][/align]",
         )
 
     async def get_trailer(self, meta: Meta) -> str:
