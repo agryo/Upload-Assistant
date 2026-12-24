@@ -66,5 +66,6 @@ web_ui/state/
 *.sqlite
 
 # Arquivos de estado/notificação da WebUI e atualização
+.deps_check_cache.json
 update_notification.json
 webui_changelog.json
